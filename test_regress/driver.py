@@ -1262,7 +1262,7 @@ class VlTest:
             verilator_flags += ["--debug-partition"]
         if param['threads'] >= 0:
             verilator_flags += ["--threads", str(param['threads'])]
-        if param['make_main'] and re.search(r'( -?-main\b| -?-binary\b)', checkflags):
+        if param.get('main_clk'):
             # If no user main.cpp && .v has an 'input clk' then drive the clock
             verilator_flags += ["--main-clk"]
         elif param['make_main'] and param['verilator_make_gmake']:
@@ -1331,6 +1331,8 @@ class VlTest:
         if not param['context_threads']:
             param['context_threads'] = param['threads'] if (param['threads'] >= 1) else 1
         if re.search(r'( -?-main\b| -?-binary\b)', checkflags):
+            # Verilator makes the main and drives the clock, unless the test has make_main=False
+            param['main_clk'] = param['make_main']
             param['make_main'] = False
         if re.search(r'( -?-build\b| -?-binary\b)', checkflags):
             param['verilator_make_cmake'] = False
