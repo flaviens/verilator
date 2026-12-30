@@ -81,6 +81,7 @@ private:
     // AstClockingItem::user3p()         // AstClocking*. Clocking block of the item, captured
     //                                   //               by AssertPreClockingVisitor
     // AstPExpr::user1()                 // bool.         Created from AstUntil
+    // AstPExprClause::user1()           // bool.         Checks for disable iff
     const VNUser1InUse m_inuser1;
     const VNUser2InUse m_inuser2;
     const VNUser3InUse m_inuser3;
@@ -722,26 +723,14 @@ private:
             }
             beginp->addStmtsp(loopp);
         }
-        // Compose wrappers on remaining sequence: throughout gate (inner), disable iff (outer)
-        AstNodeStmt* remainp
-            = nodep->nextp() ? VN_AS(nodep->nextp(), NodeStmt)->unlinkFrBackWithNext() : nullptr;
         if (throughoutOkp) {
-            // If condition failed during delay, fail assertion
-            remainp = new AstIf{flp, new AstVarRef{flp, throughoutOkp, VAccess::READ}, remainp,
-                                new AstPExprClause{flp, /*pass=*/false}};
-        }
-        if (m_disableSeqIfp && remainp) {
-            AstIf* const disableSeqIfp = m_disableSeqIfp->cloneTree(false);
-            disableSeqIfp->addThensp(remainp);
-            remainp = disableSeqIfp;
-        }
-        if (remainp) {
-            if (throughoutOkp) {
-                // throughoutOkp is declared in beginp scope -- check must be inside it
-                beginp->addStmtsp(remainp);
-            } else {
-                nodep->addNextHere(remainp);
-            }
+            // If condition failed during delay, fail assertion instead of the remaining sequence.
+            // throughoutOkp is declared in beginp scope -- check must be inside it
+            AstNode* const remainp = nodep->nextp();
+            beginp->addStmtsp(
+                new AstIf{flp, new AstVarRef{flp, throughoutOkp, VAccess::READ},
+                          remainp ? VN_AS(remainp, NodeStmt)->unlinkFrBackWithNext() : nullptr,
+                          new AstPExprClause{flp, /*pass=*/false}});
         }
         nodep->replaceWith(beginp);
         VL_DO_DANGLING(nodep->deleteTree(), nodep);
@@ -1887,7 +1876,16 @@ private:
             // Delete it, because it is always copied before insetion to the AST
             pushDeletep(m_disableSeqIfp);  // m_disableSeqIfp used later
         }
-        iterateChildren(nodep);
+        iterate(nodep->bodyp());
+        m_disableSeqIfp = nullptr;  // Refers to a variable of the body
+        iterateNull(nodep->finalp());
+    }
+    void visit(AstPExprClause* nodep) override {
+        // The attempt can be disabled while it waits (IEEE 1800-2023 16.12)
+        if (!m_disableSeqIfp || nodep->user1SetOnce()) return;
+        AstIf* const ifp = m_disableSeqIfp->cloneTree(false);
+        nodep->replaceWith(ifp);
+        ifp->addThensp(nodep);
     }
     void visit(AstNodeModule* nodep) override {
         VL_RESTORER(m_defaultClockingp);

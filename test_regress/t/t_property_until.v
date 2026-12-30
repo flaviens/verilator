@@ -66,6 +66,10 @@ module t;
   assert property (@(posedge clk) cyc < 5 s_until_with cyc >= 5) results[13].passs++;
   else results[13].fails++;
 
+  // Check that 'disable iff' also ends the attempts that already wait.
+  assert property (@(posedge clk) disable iff (cyc == 6) 1 until cyc >= 11) results[14].passs++;
+  else results[14].fails++;
+
   always @(edge clk) begin
     ++cyc;
     if (cyc == MAX) begin
@@ -94,6 +98,8 @@ module t;
       `checkp(results[12], expected);
       expected = '{7, 0};
       `checkp(results[13], expected);
+      expected = '{0, 4};
+      `checkp(results[14], expected);
       $write("*-* All Finished *-*\n");
       $finish;
     end

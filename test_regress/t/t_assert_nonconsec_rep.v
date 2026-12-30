@@ -10,9 +10,10 @@
 `define checkd(gotv,expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
-module t (
-    input clk
-);
+module t;
+
+  bit clk;
+  assign #5 clk = ~clk;
 
   int cyc;
   reg [63:0] crc;
@@ -58,6 +59,13 @@ module t (
   assert property (@(posedge clk) cyc >= 0 |=> d [= 2]) count_pass6++;
   else count_fail6 <= count_fail6 + 1;
 
+  // Test: disable iff. Attempts 0 to 4 still run in cycle 5. Later attempts see pb at most once.
+  localparam logic [0:15] PB = 16'b0100100010000000;
+  wire pb = cyc < 16 && PB[cyc[3:0]];
+  int count_fail7 = 0;
+  assert property (@(posedge clk) disable iff (cyc == 5) pb [= 2] |=> 1'b0)
+  else count_fail7++;
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc==%0d crc=%x a=%b b=%b c=%b d=%b\n", $time, cyc, crc, a, b, c, d);
@@ -77,6 +85,7 @@ module t (
       `checkd(count_fail5, 0);
       `checkd(count_pass6, 96);
       `checkd(count_fail6, 0);
+      `checkd(count_fail7, 0);
       $write("*-* All Finished *-*\n");
       $finish;
     end

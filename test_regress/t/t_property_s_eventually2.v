@@ -19,6 +19,7 @@ module t;
   int cyc;
   integer passed = 0;
   integer passed_until = 0;
+  integer passed_disable = 0;
 
   assert property (@(negedge clk) s_eventually 1)
     ++passed;
@@ -27,12 +28,17 @@ module t;
   assert property (@(negedge clk) cyc > 0 until cyc > 0)
     ++passed_until;
 
+  // 'disable iff' also ends the attempts that already wait (#9082)
+  assert property (@(negedge clk) disable iff (cyc == 3) s_eventually cyc >= 4)
+    ++passed_disable;
+
   always @(posedge clk) begin
     ++cyc;
     if (cyc == MAX) begin
       $display("%d", passed);
       if (passed != 999) $stop;
       if (passed_until != 999) $stop;  // Same as 'passed': each attempt passes on its first edge
+      if (passed_disable != 996) $stop;  // All but the first three attempts
       $write("*-* All Finished *-*\n");
       $finish;
     end
