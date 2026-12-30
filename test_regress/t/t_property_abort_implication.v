@@ -145,6 +145,24 @@ module t;
 
   cover property (@(posedge clk) (a and b) ##1 c);
 
+  // An aborted attempt fails once (IEEE 1800-2023 16.14.1). f aborts the attempt of cycle 4,
+  // for fail_once_late and fail_once_ring also the one of cycle 3.
+  wire f = cyc == 4, g = cyc == 3 || cyc == 4;
+  int fail_once = 0, fail_once_step = 0, fail_once_nested = 0;
+  int fail_once_late = 0, fail_once_ring = 0, fail_once_other = 0;
+  assert property (@(posedge clk) reject_on (f) (f |-> f))
+  else fail_once++;
+  assert property (@(posedge clk) reject_on (f) (f |-> (f ##1 f)))
+  else fail_once_step++;
+  assert property (@(posedge clk) reject_on (f) reject_on (1'b0) (f |-> (f |-> f)))
+  else fail_once_nested++;
+  assert property (@(posedge clk) reject_on (f) ((g ##1 g) |-> f))
+  else fail_once_late++;
+  assert property (@(posedge clk) reject_on (f) (g |-> (1'b1 throughout (##[0:2] 1'b0))))
+  else fail_once_ring++;
+  // The other operand of 'or' still matches from cycle 4 to 5
+  assert property (@(posedge clk) not ((f ##1 (cyc == 5)) or (reject_on (f) 1'b0)))
+  else fail_once_other++;
 
   initial begin
     repeat (24) #5 clk = ~clk;
@@ -181,6 +199,12 @@ module t;
     `checkd(fail_fby, 16);
     `checkd(fail_and, 16);
     `checkd(fail_unb, 3);  // One other sim: 19
+    `checkd(fail_once, 1);
+    `checkd(fail_once_step, 1);
+    `checkd(fail_once_nested, 1);
+    `checkd(fail_once_late, 2);
+    `checkd(fail_once_ring, 2);
+    `checkd(fail_once_other, 1);
     $write("*-* All Finished *-*\n");
     $finish;
   end

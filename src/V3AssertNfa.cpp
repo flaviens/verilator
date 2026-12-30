@@ -1594,9 +1594,19 @@ class SvaNfaBuilder final {
         // !condp, so the edge carries !$sampled(abort-fire).
         SvaStateVertex* const rejectSinkp = m_graph.createStateVertex();
         rejectSinkp->m_isRejectSink = true;
-        for (SvaStateVertex* const srcp : abortSources)
-            if (!chainAccountsSource(srcp, preEdges))
-                addAbortRejectEdge(srcp, rejectSinkp, condp, flp);
+        for (SvaStateVertex* const srcp : abortSources) {
+            if (chainAccountsSource(srcp, preEdges)) continue;
+            addAbortRejectEdge(srcp, rejectSinkp, condp, flp);
+            // The attempt fails at this vertex. Close its links, as another rejecting vertex in
+            // the same tick would fail it again (IEEE 1800-2023 16.14.1).
+            if (srcp->inEdges().size() > 1) continue;  // Attempts of several cycles can meet here
+            for (V3GraphEdge& edger : srcp->outEdges()) {
+                if (preEdges.count(&edger)) continue;
+                SvaTransEdge& tedger = static_cast<SvaTransEdge&>(edger);
+                if (tedger.m_consumesCycle || tedger.m_rejectOnFail) continue;
+                tedger.andCond(flp, new AstLogNot{flp, sampled(abortFireExpr(condp, flp))});
+            }
+        }
         AstNodeExpr* finalCondp = bodyResult.finalCondp;
         if (finalCondp) {
             if (finalCondp->backp()) finalCondp = finalCondp->cloneTreePure(false);
