@@ -359,6 +359,7 @@ class SvaNfaBuilder final {
     // Unsupported endpoint topology must reject, not ignore, or the wait hangs
     bool m_isSeqEvent = false;
     bool m_inSequencePrefix = false;  // Prefix composition does not preserve every endpoint
+    bool m_inAntecedent = false;  // Building an antecedent, which cannot reject
     // Building a body leaf, where a boolean disjunction must be able to reject (see buildOrMerge)
     bool m_wantBoolLeaf = false;
 
@@ -549,6 +550,7 @@ class SvaNfaBuilder final {
     SvaStateVertex* scopedCreateVertex() {
         SvaStateVertex* const vtxp = m_graph.createStateVertex();
         vtxp->m_guardps = m_temporalGuardStack;
+        vtxp->m_isAntecedent = m_inAntecedent;
         if (m_inUnboundedScope) vtxp->m_isUnbounded = true;
         if (m_markStrongPending) vtxp->m_strongPending = true;
         return vtxp;
@@ -1022,8 +1024,13 @@ class SvaNfaBuilder final {
                 entryVtxp, mergeVtxp,
                 new AstLogOr{flp, sampledClone(lhs.finalCondp), sampledClone(rhs.finalCondp)});
         } else {
-            guardedLink(lhs.termVertexp, mergeVtxp, sampledClone(lhs.finalCondp));
-            guardedLink(rhs.termVertexp, mergeVtxp, sampledClone(rhs.finalCondp));
+            for (const BuildResult* const operandp : {&lhs, &rhs}) {
+                guardedLink(operandp->termVertexp, mergeVtxp, sampledClone(operandp->finalCondp));
+                // A ranged delay also matches at its first eligible tick
+                for (SvaStateVertex* const midp : operandp->midSources) {
+                    guardedLink(midp, mergeVtxp, sampledClone(operandp->finalCondp));
+                }
+            }
         }
         freeUnlinkedCondp(lhs.finalCondp);
         freeUnlinkedCondp(rhs.finalCondp);
@@ -1082,9 +1089,9 @@ class SvaNfaBuilder final {
             combVtxp->m_isUnbounded = true;
         }
         // Wire terminal-boolean rejects to a dedicated sink so each side can fail
-        // the AND independently. Skip for liveness or single-cycle operands
+        // the AND independently. Skip for antecedents, liveness or single-cycle operands
         // (single-cycle termVertexp == entryVtxp would fire every cycle).
-        if (!combVtxp->m_isUnbounded) {
+        if (!combVtxp->m_isUnbounded && !m_inAntecedent) {
             bool needSink = false;
             const bool lhsMultiCycle = (lhs.termVertexp != entryVtxp);
             const bool rhsMultiCycle = (rhs.termVertexp != entryVtxp);
@@ -1366,10 +1373,20 @@ class SvaNfaBuilder final {
         // The guard stack scopes what the operand creates. entryVtxp predates that scope, so
         // it is guarded explicitly to reject a guard that is false on the first tick.
         AstNodeExpr* const guardp = m_graph.addGuard(nodep->lhsp()->cloneTreePure(false));
-        entryVtxp->m_guardps.push_back(guardp);
+        if (!m_inAntecedent) entryVtxp->m_guardps.push_back(guardp);
         m_temporalGuardStack.push_back(guardp);
-        const BuildResult result = buildExpr(nodep->rhsp(), entryVtxp, isTopLevelStep);
+        BuildResult result = buildExpr(nodep->rhsp(), entryVtxp, isTopLevelStep);
         m_temporalGuardStack.pop_back();
+        // False guards cannot reject antecedents. They prevent the match on the last tick instead
+        if (m_inAntecedent && result.valid()) {
+            AstNodeExpr* condp = guardp->cloneTreePure(false);
+            if (result.finalCondp) {
+                condp = new AstLogAnd{nodep->fileline(), result.finalCondp->cloneTreePure(false),
+                                      condp};
+            }
+            freeUnlinkedCondp(result.finalCondp);
+            result.finalCondp = condp;
+        }
         return result;
     }
 
@@ -1715,17 +1732,11 @@ public:
     BuildResult buildImplicationEdges(AstNodeExpr* antExprp, AstNodeExpr* bodyExprp,
                                       SvaStateVertex* entryVtxp, bool isOverlapped,
                                       bool isFollowedBy, AstNode* errorNodep, FileLine* flp) {
-        // Vertices are appended, so those after the current tail belong to the antecedent
-        V3GraphVertex::List& vertices = m_graph.m_graph.vertices();
-        const V3GraphVertex* const lastPrep = vertices.backp();
-        // entryVtxp can be shared with other operands, so is not marked; instead the
-        // guards the antecedent adds to it are removed again below
-        std::vector<AstNodeExpr*>& entryConds = entryVtxp->m_guardps;
-        const size_t entryCondsNum = entryConds.size();
+        VL_RESTORER(m_inAntecedent);
+        m_inAntecedent = true;
         const BuildResult antResult = buildExpr(antExprp, entryVtxp);
+        m_inAntecedent = false;
         if (!antResult.valid()) return antResult;
-        for (auto it = vertices.rbegin(); &*it != lastPrep; ++it)
-            static_cast<SvaStateVertex*>(&*it)->m_isAntecedent = true;
 
         // Followed-by requires pure-boolean antecedent for non-vacuous-fail at
         // the attempt-start cycle. IEEE 1800-2023 16.12.9 permits a multi-cycle
@@ -1734,6 +1745,7 @@ public:
             errorNodep->v3warn(E_UNSUPPORTED,
                                "Unsupported: sequence expression as antecedent of followed-by"
                                " (#-# / #=#) (IEEE 1800-2023 16.12.9)");
+            freeUnlinkedCondp(antResult.finalCondp);
             return BuildResult::failWithError();
         }
         UASSERT_OBJ(!isFollowedBy || antResult.finalCondp, errorNodep,
@@ -1742,19 +1754,14 @@ public:
         // Use raw createStateVertex() so trigVtxp starts without liveness --
         // reaching the antecedent terminal is a definitive event.
         SvaStateVertex* const trigVtxp = m_graph.createStateVertex();
-        AstNodeExpr* antMatchp = sampledClone(antResult.finalCondp);
+        // A ranged delay also matches at its first eligible tick
+        for (SvaStateVertex* const midp : antResult.midSources)
+            m_graph.addLink(midp, trigVtxp, sampledClone(antResult.finalCondp));
+        AstNodeExpr* const antMatchp = sampledClone(antResult.finalCondp);
         // finalCondp is cloned into the Sampled nodes; if the original is
         // not parented anywhere in the AST anymore it must be freed here
         // or ASan flags it as a leak (e.g. t_sequence_bool_ops).
         freeUnlinkedCondp(antResult.finalCondp);
-        // Antecedent vertices do not reject on a dropped throughout guard, so a guard
-        // dropped on the last tick must instead prevent the match
-        if (AstNodeExpr* const guardp
-            = sampledConjunction(flp, antResult.termVertexp->m_guardps,
-                                 antResult.termVertexp == entryVtxp ? entryCondsNum : 0)) {
-            antMatchp = antMatchp ? new AstLogAnd{flp, antMatchp, guardp} : guardp;
-        }
-        entryConds.resize(entryCondsNum);
         // Followed-by non-vacuous fail: rejectOnFail fires when the attempt
         // is live (termVtx reachable) and sampled(antecedent) is false.
         if (isFollowedBy) {

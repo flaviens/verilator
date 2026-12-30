@@ -128,6 +128,13 @@ module t;
   assert property (@(posedge clk) disable iff (cyc < 10) (cond && a) |-> b)
   else count_fail11_ref <= count_fail11_ref + 1;
 
+  // Prefix of the antecedent
+  int count_fail_prefix = 0, count_fail_prefix_ref = 0;
+  assert property (@(posedge clk) disable iff (cyc < 10) ((cond throughout a) ##1 b) |-> c)
+  else count_fail_prefix <= count_fail_prefix + 1;
+  assert property (@(posedge clk) disable iff (cyc < 10) ((cond && a) ##1 b) |-> c)
+  else count_fail_prefix_ref <= count_fail_prefix_ref + 1;
+
   // Followed-by fails on a non-matching antecedent (IEEE 1800-2023 16.12.9)
   assert property (@(posedge clk) disable iff (cyc < 10) (cond throughout a) #-# b)
   else count_fail12 <= count_fail12 + 1;
@@ -235,6 +242,8 @@ module t;
       `checkd(count_fail10_ref, 3);
       `checkd(count_fail11, 11);
       `checkd(count_fail11_ref, 11);
+      `checkd(count_fail_prefix, 6);
+      `checkd(count_fail_prefix_ref, 6);
       `checkd(count_fail12, 75);
       `checkd(count_fail12_ref, 75);
       `checkd(count_fail13, 67);

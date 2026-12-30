@@ -10,10 +10,11 @@
 `define checkd(gotv, expv) do if ((gotv) !== (expv)) begin $write("%%Error: %s:%0d:  got=%0d exp=%0d\n", `__FILE__,`__LINE__, (gotv), (expv)); `stop; end while(0);
 // verilog_format: on
 
-module t (
-    input clk
-);
+module t;
   parameter P = 1;
+
+  bit clk;
+  assign #5 clk = ~clk;
 
   int cyc;
   reg [63:0] crc = '0;
@@ -33,6 +34,10 @@ module t (
   int count_fail3 = 0;
   int count_fail4 = 0;
   int count_fail5 = 0;
+  int count_fail_first = 0;
+  int count_fail_nested = 0;
+  int count_fail_or = 0;
+  int count_fail_guard = 0;
 
   always_ff @(posedge clk) begin
 `ifdef TEST_VERBOSE
@@ -57,6 +62,10 @@ module t (
       `checkd(count_fail3, 24);
       `checkd(count_fail4, 1);
       `checkd(count_fail5, 1);
+      `checkd(count_fail_first, 1);
+      `checkd(count_fail_nested, 1);
+      `checkd(count_fail_or, 1);
+      `checkd(count_fail_guard, 0);
       $write("*-* All Finished *-*\n");
       $finish;
     end
@@ -156,5 +165,27 @@ module t (
   // boolean condition.
   assert property (@(posedge clk)
       cyc == 40 |-> ##[1:2] (##1 (((cyc == 43) ##1 1'b1) or ((cyc == 43) ##1 1'b1))));
+
+  // Antecedents also match at the first tick of their range
+  assert property (@(posedge clk)
+      (cyc == 50 ##[1:3] cyc == 51) |-> cyc == 0)
+    else count_fail_first <= count_fail_first + 1;
+  assert property (@(posedge clk)
+      cyc == 50 |-> ((##[0:2] cyc == 50) |-> cyc == 0))
+    else count_fail_nested <= count_fail_nested + 1;
+  assert property (@(posedge clk)
+      ((cyc == 50 ##[1:3] cyc == 51) or cyc == 0) |-> cyc == 0)
+    else count_fail_or <= count_fail_or + 1;
+
+  // Throughout guards that are false at that tick or at the end of an operand prevent the match
+  assert property (@(posedge clk)
+      ((cyc != 51) throughout (cyc == 50 ##[1:3] cyc == 51)) |-> cyc == 0)
+    else count_fail_guard <= count_fail_guard + 1;
+  assert property (@(posedge clk)
+      (((cyc != 50) throughout (cyc == 50)) ##[1:3] cyc == 51) |-> cyc == 0)
+    else count_fail_guard <= count_fail_guard + 1;
+  assert property (@(posedge clk)
+      (((cyc != 51) throughout (cyc == 50 ##1 1'b1)) and (cyc == 50 ##2 1'b1)) |-> cyc == 0)
+    else count_fail_guard <= count_fail_guard + 1;
 
 endmodule
