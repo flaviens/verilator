@@ -205,6 +205,20 @@ module t;
   // by the throughout-drop check.
   cover property (@(posedge clk) a throughout (b ##1 c));
 
+  // Test: only the attempt of cycle 0 starts. It fails once, when the guard drops in cycle 3.
+  int count_fail_drop = 0;
+  assert property (@(posedge clk)
+      cyc == 0 |-> ((cyc != 3 && cyc != 5) throughout (1'b1 ##[1:$] never)))
+  else count_fail_drop++;
+
+  // Test: 'disable iff' ends the attempt of cycle 1. The attempt of cycle 6 matches in cycle 9.
+  int count_fail_disable = 0, count_fail_after_disable = 0;
+  assert property (@(posedge clk) disable iff (cyc == 5) (cyc == 1 ##[1:$] cyc >= 8) |-> never)
+  else count_fail_disable++;
+  assert property (@(posedge clk) disable iff (cyc == 5)
+      ((cyc == 1 || cyc == 6) ##[0:$] cyc == 9) |-> never)
+  else count_fail_after_disable++;
+
   always @(posedge clk) begin
 `ifdef TEST_VERBOSE
     $write("[%0t] cyc==%0d crc=%x cond=%b a=%b b=%b c=%b\n", $time, cyc, crc, cond, a, b, c);
@@ -255,6 +269,9 @@ module t;
       `checkd(count_fail20_ref, 45);
       `checkd(count_fail21, 1);
       `checkd(count_fail22, 2);
+      `checkd(count_fail_drop, 1);
+      `checkd(count_fail_disable, 0);
+      `checkd(count_fail_after_disable, 1);
       $write("*-* All Finished *-*\n");
       $finish;
     end

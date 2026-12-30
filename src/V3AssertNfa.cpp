@@ -1936,7 +1936,8 @@ class SvaNfaLowering final {
         const uint32_t size = vtxp->m_delayRingSize;
         AstNodeExpr* outgoingValidp
             = new AstVarRef{flp, vtxp->datap()->delayRingWrappedVarp, VAccess::READ};
-        if (!vtxp->m_isFixedDelayRing) {
+        // Only 'wrapped' tells if a one-slot ring was written, as it is always at its last index
+        if (!vtxp->m_isFixedDelayRing && size > 1) {
             outgoingValidp
                 = new AstLogOr{flp, outgoingValidp, delayRingAtLastIndex(flp, idxp, size)};
         }
