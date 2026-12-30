@@ -146,6 +146,19 @@ module t;
       accept_on (c && b) ((cond ##1 (cond && a)) |=> (b ##1 b)))
   else count_fail14_ref <= count_fail14_ref + 1;
 
+  // An abort in the first cycle of an attempt decides it, even with a false guard there. The
+  // abort comes in cycle 20. The guard of the other operand of 'and' still fails then.
+  int count_fail_accept_first = 0, count_fail_reject_first = 0, count_fail_other_guard = 0;
+  assert property (@(posedge clk)
+      accept_on (cyc == 20) ((cyc != 20 && cyc != 22) throughout 1'b1))
+  else count_fail_accept_first++;
+  assert property (@(posedge clk)
+      reject_on (cyc == 20) ((cyc != 20 && cyc != 22) throughout 1'b1))
+  else count_fail_reject_first++;
+  assert property (@(posedge clk)
+      ((cyc != 20) throughout 1'b1) and (accept_on (cyc == 20) ((cyc != 22) throughout 1'b1)))
+  else count_fail_other_guard++;
+
   // Implication nested in a consequent
   assert property (@(posedge clk) disable iff (cyc < 10) a |-> ((cond throughout b) |-> c))
   else count_fail15 <= count_fail15 + 1;
@@ -241,6 +254,9 @@ module t;
       `checkd(count_fail13_ref, 67);
       `checkd(count_fail14, 6);
       `checkd(count_fail14_ref, 6);
+      `checkd(count_fail_accept_first, 1);
+      `checkd(count_fail_reject_first, 2);
+      `checkd(count_fail_other_guard, 2);
       `checkd(count_fail15, 7);
       `checkd(count_fail15_ref, 7);
       `checkd(count_fail16, 6);

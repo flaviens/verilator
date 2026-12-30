@@ -1545,12 +1545,21 @@ class SvaNfaBuilder final {
             for (V3GraphEdge& edger : vtxr.outEdges()) preEdges.insert(&edger);
         }
 
+        const size_t outerGuardsNum = entryVtxp->m_guardps.size();
         m_outerAbortStack.push_back(condp);
         const BuildResult bodyResult = buildExpr(bodyp, entryVtxp, isTopLevelStep);
         m_outerAbortStack.pop_back();
         if (!bodyResult.valid()) return bodyResult;
 
         gateBodyEdgesOnAbort(preEdges, condp, kind, flp);
+
+        // The abort overrides the guards that the body adds to the entry, which predates the body.
+        // Guards of other operands sharing the entry still reject.
+        for (size_t i = outerGuardsNum; i < entryVtxp->m_guardps.size(); ++i) {
+            AstNodeExpr*& guardp = entryVtxp->m_guardps[i];
+            guardp = m_graph.addGuard(
+                new AstLogOr{flp, guardp->cloneTreePure(false), abortFireExpr(condp, flp)});
+        }
 
         // Live-thread sources for the abort edge: entry + new body vertices,
         // minus reject sinks (they carry reject fuel, not live-thread fuel).
